@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/vnd.ant.fit">
+    <comment>Garmin FIT Activity File</comment>
+    <glob pattern="*.fit"/>
+    <glob pattern="*.FIT"/>
+  </mime-type>
+  <mime-type type="application/gpx+xml">
+    <comment>GPS Exchange Format (GPX)</comment>
+    <glob pattern="*.gpx"/>
+    <glob pattern="*.GPX"/>
+  </mime-type>
+</mime-info>

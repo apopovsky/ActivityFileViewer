@@ -1,0 +1,22 @@
+[package]
+name = "activity-file-viewer"
+version = "0.1.0"
+edition = "2024"
+description = "Ultra-fast FIT and GPX Activity File Viewer with extensions, interactive map, and timeline"
+
+[dependencies]
+eframe = "0.38"
+egui_extras = "0.38"
+egui_plot = "0.39"
+walkers = "0.68"
+fitparser = "0.12"
+quick-xml = "0.43"
+rfd = "0.18"
+chrono = "0.4"
+anyhow = "1.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

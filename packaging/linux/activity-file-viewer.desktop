@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Activity File Viewer
+Comment=Ultra-fast FIT and GPX Activity File Viewer with map and timeline
+Exec=/usr/bin/activity-file-viewer %f
+Icon=activity-file-viewer
+Terminal=false
+Type=Application
+Categories=Utility;Sports;Geography;
+MimeType=application/gpx+xml;application/vnd.ant.fit;
+StartupWMClass=Activity File Viewer
