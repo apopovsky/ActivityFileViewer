@@ -3,7 +3,7 @@ use std::cell::Cell;
 use eframe::egui::{self, Color32, Pos2, Stroke, Ui};
 use walkers::{HttpTiles, Map, MapMemory, Plugin, Position, Projector, lat_lon, sources};
 
-use crate::model::ActivityDocument;
+use crate::model::{ActivityDocument, GeoBounds};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MapColorMode {
@@ -64,13 +64,19 @@ impl MapState {
         }
     }
 
+    pub fn fit_to_bounds(&mut self, bounds: GeoBounds) {
+        let (lat, lon) = bounds.center();
+        self.memory.center_at(lat_lon(lat, lon));
+        let _ = self.memory.set_zoom(bounds.estimated_zoom());
+        self.needs_fit = false;
+    }
+
     pub fn fit_to_document(&mut self, doc: &ActivityDocument) {
         if let Some(bounds) = doc.bounds {
-            let (lat, lon) = bounds.center();
-            self.memory.center_at(lat_lon(lat, lon));
-            let _ = self.memory.set_zoom(bounds.estimated_zoom());
+            self.fit_to_bounds(bounds);
+        } else {
+            self.needs_fit = false;
         }
-        self.needs_fit = false;
     }
 
     pub fn show(
@@ -78,11 +84,12 @@ impl MapState {
         ui: &mut Ui,
         doc: &ActivityDocument,
         selected_track_idx: Option<usize>,
+        selected_range: Option<(usize, usize)>,
     ) -> Option<usize> {
         let mut clicked_track_idx: Option<usize> = None;
 
         // Compact map toolbar
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.strong("Mapa");
             ui.separator();
 
@@ -92,6 +99,20 @@ impl MapState {
                 .clicked()
             {
                 self.fit_to_document(doc);
+            }
+
+            if let Some((lo, hi)) = selected_range {
+                if ui
+                    .small_button("Centrar sección")
+                    .on_hover_text("Ajustar el zoom a la sección seleccionada en el gráfico")
+                    .clicked()
+                {
+                    if let Some(stats) = doc.section_stats(lo, hi) {
+                        if let Some(b) = stats.bounds {
+                            self.fit_to_bounds(b);
+                        }
+                    }
+                }
             }
 
             if ui.small_button("+").clicked() {
@@ -173,14 +194,15 @@ impl MapState {
             BasemapStyle::OpenTopoMap => &mut self.tiles_topo,
         };
 
-        let map = Map::new(Some(tiles), &mut self.memory, my_position).with_plugin(
-            TrackOverlayPlugin {
+        let map = Map::new(Some(tiles), &mut self.memory, my_position)
+            .zoom_with_ctrl(false)
+            .with_plugin(TrackOverlayPlugin {
                 doc,
                 selected_track_idx,
+                selected_range,
                 color_mode: self.color_mode,
                 clicked_out: &clicked_cell,
-            },
-        );
+            });
 
         ui.add(map);
 
@@ -195,6 +217,7 @@ impl MapState {
 struct TrackOverlayPlugin<'a> {
     doc: &'a ActivityDocument,
     selected_track_idx: Option<usize>,
+    selected_range: Option<(usize, usize)>,
     color_mode: MapColorMode,
     clicked_out: &'a Cell<Option<usize>>,
 }
@@ -220,9 +243,13 @@ impl<'a> Plugin for TrackOverlayPlugin<'a> {
         let mut first_pos: Option<Pos2> = None;
         let mut last_pos: Option<Pos2> = None;
 
+        let normalized_range = self.selected_range.map(|(a, b)| (a.min(b), a.max(b)));
+
         for (i, pt) in self.doc.track.iter().enumerate() {
             let is_edge = i == 0 || i + 1 == total;
-            if !is_edge && i % step != 0 {
+            let in_range = normalized_range.is_some_and(|(lo, hi)| i >= lo && i <= hi);
+            let is_range_edge = normalized_range.is_some_and(|(lo, hi)| i == lo || i == hi);
+            if !is_edge && !is_range_edge && i % step != 0 {
                 continue;
             }
             let (Some(lat), Some(lon)) = (pt.lat, pt.lon) else {
@@ -241,7 +268,7 @@ impl<'a> Plugin for TrackOverlayPlugin<'a> {
             last_pos = Some(screen);
 
             if let Some(prev) = prev_screen {
-                let color = match self.color_mode {
+                let base_color = match self.color_mode {
                     MapColorMode::Solid => Color32::from_rgb(249, 115, 22), // vibrant orange
                     _ => {
                         let val = metric_value(pt, self.color_mode);
@@ -254,7 +281,25 @@ impl<'a> Plugin for TrackOverlayPlugin<'a> {
                         }
                     }
                 };
-                painter.line_segment([prev, screen], Stroke::new(3.0, color));
+                if normalized_range.is_some() {
+                    if in_range {
+                        painter.line_segment(
+                            [prev, screen],
+                            Stroke::new(6.5, Color32::from_rgba_unmultiplied(56, 189, 248, 120)),
+                        );
+                        painter.line_segment([prev, screen], Stroke::new(3.8, base_color));
+                    } else {
+                        let dimmed = Color32::from_rgba_unmultiplied(
+                            base_color.r(),
+                            base_color.g(),
+                            base_color.b(),
+                            75,
+                        );
+                        painter.line_segment([prev, screen], Stroke::new(2.2, dimmed));
+                    }
+                } else {
+                    painter.line_segment([prev, screen], Stroke::new(3.0, base_color));
+                }
             }
             prev_screen = Some(screen);
         }

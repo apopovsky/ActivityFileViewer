@@ -29,6 +29,7 @@ pub struct TableViewState {
     pub column_filter: ColumnFilter,
     pub column_search: String,
     pub row_search: String,
+    pub filter_to_section: bool,
     pub scroll_to_row: Option<usize>,
     pub selected_row_idx: Option<usize>,
 }
@@ -39,6 +40,7 @@ impl Default for TableViewState {
             column_filter: ColumnFilter::All,
             column_search: String::new(),
             row_search: String::new(),
+            filter_to_section: false,
             scroll_to_row: None,
             selected_row_idx: None,
         }
@@ -51,7 +53,12 @@ impl TableViewState {
         self.scroll_to_row = Some(row_idx);
     }
 
-    pub fn show(&mut self, ui: &mut Ui, table: &DataTable) -> TableAction {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        table: &DataTable,
+        section_row_range: Option<(usize, usize)>,
+    ) -> TableAction {
         let mut action = TableAction {
             clicked_row_idx: None,
             export_csv_requested: false,
@@ -109,6 +116,12 @@ impl TableViewState {
                 }
             }
 
+            if section_row_range.is_some() {
+                ui.separator();
+                ui.checkbox(&mut self.filter_to_section, "Solo sección")
+                    .on_hover_text("Mostrar únicamente las filas dentro de la sección seleccionada en el gráfico");
+            }
+
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .small_button("Exportar CSV")
@@ -157,9 +170,14 @@ impl TableViewState {
             return action;
         }
 
-        // Resolve visible row indices (O(1) pass when no row_search)
+        // Resolve visible row indices (O(1) pass when no row_search and no section filter)
         let row_query = self.row_search.trim().to_ascii_lowercase();
-        let filtered_rows: Option<Vec<usize>> = if row_query.is_empty() {
+        let active_section = if self.filter_to_section {
+            section_row_range
+        } else {
+            None
+        };
+        let filtered_rows: Option<Vec<usize>> = if row_query.is_empty() && active_section.is_none() {
             None
         } else {
             Some(
@@ -167,7 +185,11 @@ impl TableViewState {
                     .rows
                     .iter()
                     .enumerate()
-                    .filter(|(_, r)| row_matches_query(r, &visible_cols, &row_query))
+                    .filter(|(i, _)| match active_section {
+                        Some((lo, hi)) => *i >= lo && *i <= hi,
+                        None => true,
+                    })
+                    .filter(|(_, r)| row_query.is_empty() || row_matches_query(r, &visible_cols, &row_query))
                     .map(|(i, _)| i)
                     .collect(),
             )

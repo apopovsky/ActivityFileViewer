@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Color32, RichText};
 
+use crate::export::{ExportFormat, export_activity};
 use crate::model::{
     ActivityDocument, format_distance, format_duration, format_file_size,
 };
@@ -190,6 +191,39 @@ impl ActivityViewerApp {
         }
     }
 
+    fn export_activity_dialog(&mut self, format: ExportFormat, range: Option<(usize, usize)>) {
+        let Some(ref doc) = self.doc else { return };
+        let stem = Path::new(&doc.file_name)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("activity");
+        let suffix = if range.is_some() { "_seccion" } else { "" };
+        let default_name = format!("{}{}.{}", stem, suffix, format.extension());
+
+        if let Some(dest) = rfd::FileDialog::new()
+            .set_file_name(&default_name)
+            .add_filter(format.filter_name(), &[format.extension()])
+            .save_file()
+        {
+            let content = export_activity(doc, format, range);
+            match std::fs::write(&dest, content) {
+                Ok(_) => {
+                    let scope = if range.is_some() { " (sección)" } else { "" };
+                    self.status_message = Some(format!(
+                        "Exportado{}{} a {}",
+                        scope,
+                        format!(" {}", format.extension().to_uppercase()),
+                        dest.display()
+                    ));
+                    self.error_message = None;
+                }
+                Err(e) => {
+                    self.error_message = Some(format!("Error al exportar: {}", e));
+                }
+            }
+        }
+    }
+
     fn export_current_table_csv(&mut self) {
         let Some(ref doc) = self.doc else { return };
         let Some(table) = doc.tables.get(self.selected_table_idx) else {
@@ -220,6 +254,8 @@ impl eframe::App for ActivityViewerApp {
         self.handle_keyboard(&ctx);
         self.handle_drag_and_drop(&ctx);
 
+        let mut pending_export: Option<(ExportFormat, Option<(usize, usize)>)> = None;
+
         // Top toolbar
         egui::Panel::top("top_toolbar").show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -228,6 +264,30 @@ impl eframe::App for ActivityViewerApp {
                 }
 
                 if let Some(ref doc) = self.doc {
+                    ui.menu_button("💾 Exportar ▾", |ui| {
+                        ui.label(RichText::new("Actividad completa").small().weak());
+                        for fmt in ExportFormat::all() {
+                            if ui.button(fmt.label()).clicked() {
+                                pending_export = Some((fmt, None));
+                                ui.close();
+                            }
+                        }
+                        if let Some(range) = self.timeline_state.selected_range {
+                            ui.separator();
+                            ui.label(
+                                RichText::new("Sección seleccionada")
+                                    .small()
+                                    .color(Color32::from_rgb(56, 189, 248)),
+                            );
+                            for fmt in ExportFormat::all() {
+                                if ui.button(fmt.label()).clicked() {
+                                    pending_export = Some((fmt, Some(range)));
+                                    ui.close();
+                                }
+                            }
+                        }
+                    });
+
                     ui.separator();
                     let badge_bg = match doc.format {
                         crate::model::FileFormat::Fit => Color32::from_rgb(37, 99, 235),
@@ -293,7 +353,7 @@ impl eframe::App for ActivityViewerApp {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
-                        RichText::new("←/→: paso · Shift+←/→: ±10 registros · Click en mapa o timeline para saltar")
+                        RichText::new("Rueda: zoom mapa/gráfico · Arrastrar en gráfico: seleccionar sección · Click der.: mover · ←/→: paso")
                             .small()
                             .weak(),
                     );
@@ -424,29 +484,34 @@ impl eframe::App for ActivityViewerApp {
         let mut jump_track: Option<usize> = None;
         let mut clicked_table_row: Option<usize> = None;
         let mut export_csv = false;
+        let mut center_map_on_section = false;
 
         egui::CentralPanel::default().show(ui, |ui| {
             let doc = self.doc.as_ref().unwrap();
             let show_top = (self.show_map || self.show_timeline) && !doc.track.is_empty();
+            let selected_range = self.timeline_state.selected_range;
 
             if show_top {
-                let top_h = (ui.available_height() * 0.44).clamp(210.0, 420.0);
+                let top_h = (ui.available_height() * 0.48).clamp(240.0, 460.0);
                 ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width(), top_h),
                     egui::Layout::left_to_right(egui::Align::Min),
                     |ui| {
                         let total_w = ui.available_width();
                         if self.show_map && self.show_timeline {
-                            let map_w = (total_w * 0.42).max(220.0);
-                            let timeline_w = (total_w - map_w - 10.0).max(240.0);
+                            let map_w = (total_w * 0.40).max(220.0);
+                            let timeline_w = (total_w - map_w - 10.0).max(260.0);
 
                             egui::Frame::group(ui.style()).show(ui, |ui| {
                                 ui.set_min_size(egui::vec2(map_w - 14.0, top_h - 14.0));
                                 ui.set_max_size(egui::vec2(map_w - 14.0, top_h - 14.0));
                                 ui.vertical(|ui| {
-                                    if let Some(idx) =
-                                        self.map_state.show(ui, doc, self.selected_track_idx)
-                                    {
+                                    if let Some(idx) = self.map_state.show(
+                                        ui,
+                                        doc,
+                                        self.selected_track_idx,
+                                        selected_range,
+                                    ) {
                                         jump_track = Some(idx);
                                     }
                                 });
@@ -456,10 +521,20 @@ impl eframe::App for ActivityViewerApp {
                                 ui.set_min_size(egui::vec2(timeline_w - 14.0, top_h - 14.0));
                                 ui.set_max_size(egui::vec2(timeline_w - 14.0, top_h - 14.0));
                                 ui.vertical(|ui| {
-                                    if let Some(idx) =
-                                        self.timeline_state.show(ui, doc, self.selected_track_idx)
-                                    {
+                                    let out = self.timeline_state.show(
+                                        ui,
+                                        doc,
+                                        self.selected_track_idx,
+                                    );
+                                    if let Some(idx) = out.clicked_track_idx {
                                         jump_track = Some(idx);
+                                    }
+                                    if out.center_map_on_section {
+                                        center_map_on_section = true;
+                                    }
+                                    if let Some(fmt) = out.export_section_format {
+                                        pending_export =
+                                            Some((fmt, self.timeline_state.selected_range));
                                     }
                                 });
                             });
@@ -468,9 +543,12 @@ impl eframe::App for ActivityViewerApp {
                                 ui.set_min_size(egui::vec2(total_w - 14.0, top_h - 14.0));
                                 ui.set_max_size(egui::vec2(total_w - 14.0, top_h - 14.0));
                                 ui.vertical(|ui| {
-                                    if let Some(idx) =
-                                        self.map_state.show(ui, doc, self.selected_track_idx)
-                                    {
+                                    if let Some(idx) = self.map_state.show(
+                                        ui,
+                                        doc,
+                                        self.selected_track_idx,
+                                        selected_range,
+                                    ) {
                                         jump_track = Some(idx);
                                     }
                                 });
@@ -480,10 +558,20 @@ impl eframe::App for ActivityViewerApp {
                                 ui.set_min_size(egui::vec2(total_w - 14.0, top_h - 14.0));
                                 ui.set_max_size(egui::vec2(total_w - 14.0, top_h - 14.0));
                                 ui.vertical(|ui| {
-                                    if let Some(idx) =
-                                        self.timeline_state.show(ui, doc, self.selected_track_idx)
-                                    {
+                                    let out = self.timeline_state.show(
+                                        ui,
+                                        doc,
+                                        self.selected_track_idx,
+                                    );
+                                    if let Some(idx) = out.clicked_track_idx {
                                         jump_track = Some(idx);
+                                    }
+                                    if out.center_map_on_section {
+                                        center_map_on_section = true;
+                                    }
+                                    if let Some(fmt) = out.export_section_format {
+                                        pending_export =
+                                            Some((fmt, self.timeline_state.selected_range));
                                     }
                                 });
                             });
@@ -495,13 +583,32 @@ impl eframe::App for ActivityViewerApp {
 
             // Data Table
             if let Some(table) = doc.tables.get(self.selected_table_idx) {
+                let section_row_range = if doc.primary_table_idx == Some(self.selected_table_idx) {
+                    self.timeline_state.selected_range.and_then(|(lo, hi)| {
+                        let r0 = doc.track.get(lo)?.record_row_idx;
+                        let r1 = doc.track.get(hi)?.record_row_idx;
+                        Some((r0.min(r1), r0.max(r1)))
+                    })
+                } else {
+                    None
+                };
                 egui::Frame::group(ui.style()).show(ui, |ui| {
-                    let action = self.table_state.show(ui, table);
+                    let action = self.table_state.show(ui, table, section_row_range);
                     clicked_table_row = action.clicked_row_idx;
                     export_csv = action.export_csv_requested;
                 });
             }
         });
+
+        if center_map_on_section {
+            if let (Some(doc), Some((lo, hi))) = (&self.doc, self.timeline_state.selected_range) {
+                if let Some(stats) = doc.section_stats(lo, hi) {
+                    if let Some(b) = stats.bounds {
+                        self.map_state.fit_to_bounds(b);
+                    }
+                }
+            }
+        }
 
         if let Some(track_idx) = jump_track {
             self.select_track_point(track_idx);
@@ -524,6 +631,10 @@ impl eframe::App for ActivityViewerApp {
             if let Some(t_idx) = target_track {
                 self.selected_track_idx = Some(t_idx);
             }
+        }
+
+        if let Some((fmt, range)) = pending_export {
+            self.export_activity_dialog(fmt, range);
         }
 
         if export_csv {

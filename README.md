@@ -27,17 +27,22 @@ Descargá el instalador correspondiente a tu sistema operativo desde la página 
   - **GPX `<extensions>`**: Extrae recursivamente todas las extensiones (Garmin `TrackPointExtension`, potencia, temperatura, etiquetas personalizadas) y expone las numéricas en el Timeline.
 - **Mapa interactivo (`walkers`)**:
   - Tiles de OpenStreetMap y OpenTopoMap.
+  - Zoom directo con la rueda del mouse (centrado en el cursor).
   - Ruta coloreable por **Sólido**, **Velocidad**, **Frec. Cardíaca**, **Potencia** o **Elevación**.
+  - Resaltado visual y centrado rápido sobre la sección seleccionada en el gráfico.
   - Click en cualquier punto del mapa para saltar inmediatamente al registro más cercano.
   - Opción para centrar ruta o seguir el punto seleccionado.
 - **Timeline sincronizado (`egui_plot`)**:
+  - Zoom horizontal directo con la rueda del mouse (y pan con click derecho + arrastrar).
+  - **Selección de sección (click + arrastrar)**: marca un intervalo en el gráfico y calcula en tiempo real las estadísticas acotadas a esa sección (duración, distancia, velocidad med/máx, desnivel +/-, pendiente %, FC med/máx, potencia med/máx, cadencia, temperatura y extensiones activas), con botones para hacer zoom, centrar en el mapa, filtrar la tabla o exportar solo la sección.
+  - **Múltiples métricas simultáneas** con normalización opcional (`0–100%`) y **suavizado (Moving Average)** configurable de forma individual por métrica o global.
   - Eje X por **Tiempo** o **Distancia**.
-  - Selector de métricas estándar y **extensiones / Developer Fields numéricos**.
   - Marcadores de laps, cursor vertical sincronizado, click directo en el gráfico y slider rápido para navegar decenas de miles de registros a 60 FPS.
 - **Tabla virtualizada (`egui_extras`)**:
   - Maneja cientos de miles de registros sin trabarse.
-  - Filtros de columnas: `Todos`, `Normales`, `Extensiones`, búsqueda de columnas y búsqueda por valor.
-  - Exportación de cualquier tabla a **CSV**.
+  - Filtros de columnas: `Todos`, `Normales`, `Extensiones`, búsqueda de columnas, búsqueda por valor y filtro `Solo sección`.
+- **Exportación a múltiples formatos**:
+  - Exportá la actividad completa o únicamente la sección seleccionada a **GPX 1.1** (con extensiones), **TCX** (Garmin Training Center XML), **CSV**, **GeoJSON** y **KML** (Google Earth).
 - **Atajos y usabilidad**:
   - Arrastrar y soltar `.fit` / `.gpx` directo sobre la ventana, o pasar la ruta por línea de comandos (`activity-file-viewer ruta/al/archivo.fit`).
   - `Ctrl+O`: abrir archivo.

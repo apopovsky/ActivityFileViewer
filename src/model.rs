@@ -101,6 +101,13 @@ impl DataTable {
     }
 
     pub fn to_csv(&self) -> String {
+        if self.rows.is_empty() {
+            return self.to_csv_range(0, 0);
+        }
+        self.to_csv_range(0, self.rows.len() - 1)
+    }
+
+    pub fn to_csv_range(&self, start_row: usize, end_row: usize) -> String {
         let mut out = String::new();
         out.push_str("#");
         for col in &self.columns {
@@ -109,7 +116,13 @@ impl DataTable {
         }
         out.push('\n');
 
-        for row in &self.rows {
+        if self.rows.is_empty() {
+            return out;
+        }
+        let lo = start_row.min(end_row).min(self.rows.len() - 1);
+        let hi = start_row.max(end_row).min(self.rows.len() - 1);
+
+        for row in &self.rows[lo..=hi] {
             out.push_str(&row.row_index.to_string());
             for val in &row.values {
                 out.push(',');
@@ -225,7 +238,168 @@ impl GeoBounds {
     }
 }
 
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct SectionStats {
+    pub start_idx: usize,
+    pub end_idx: usize,
+    pub point_count: usize,
+    pub start_elapsed_secs: f64,
+    pub end_elapsed_secs: f64,
+    pub duration_secs: f64,
+    pub distance_m: f64,
+    pub elevation_gain_m: f64,
+    pub elevation_loss_m: f64,
+    pub avg_grade_pct: Option<f64>,
+    pub avg_speed_kmh: Option<f64>,
+    pub max_speed_kmh: Option<f64>,
+    pub avg_hr: Option<f64>,
+    pub max_hr: Option<f64>,
+    pub avg_power: Option<f64>,
+    pub max_power: Option<f64>,
+    pub avg_cadence: Option<f64>,
+    pub avg_temp: Option<f64>,
+    pub bounds: Option<GeoBounds>,
+}
+
 impl ActivityDocument {
+    /// Compute scoped statistics strictly for the inclusive trackpoint range `start..=end`.
+    pub fn section_stats(&self, start: usize, end: usize) -> Option<SectionStats> {
+        if self.track.is_empty() {
+            return None;
+        }
+        let last = self.track.len() - 1;
+        let lo = start.min(end).min(last);
+        let hi = start.max(end).min(last);
+        let slice = &self.track[lo..=hi];
+        if slice.is_empty() {
+            return None;
+        }
+
+        let first = &slice[0];
+        let tail = &slice[slice.len() - 1];
+        let duration_secs = (tail.elapsed_secs - first.elapsed_secs).max(0.0);
+        let distance_m = (tail.distance_m - first.distance_m).max(0.0);
+
+        let mut elev_gain = 0.0;
+        let mut elev_loss = 0.0;
+        let mut prev_alt: Option<f64> = None;
+
+        let mut spd_sum = 0.0;
+        let mut spd_n = 0usize;
+        let mut spd_max = f64::NEG_INFINITY;
+
+        let mut hr_sum = 0.0;
+        let mut hr_n = 0usize;
+        let mut hr_max = f64::NEG_INFINITY;
+
+        let mut pwr_sum = 0.0;
+        let mut pwr_n = 0usize;
+        let mut pwr_max = f64::NEG_INFINITY;
+
+        let mut cad_sum = 0.0;
+        let mut cad_n = 0usize;
+
+        let mut temp_sum = 0.0;
+        let mut temp_n = 0usize;
+
+        let mut min_lat = f64::INFINITY;
+        let mut max_lat = f64::NEG_INFINITY;
+        let mut min_lon = f64::INFINITY;
+        let mut max_lon = f64::NEG_INFINITY;
+        let mut has_geo = false;
+
+        for pt in slice {
+            if let Some(alt) = pt.altitude_m {
+                if let Some(p) = prev_alt {
+                    let diff = alt - p;
+                    if diff > 0.0 {
+                        elev_gain += diff;
+                    } else {
+                        elev_loss += -diff;
+                    }
+                }
+                prev_alt = Some(alt);
+            }
+            if let Some(v) = pt.speed_kmh {
+                spd_sum += v;
+                spd_n += 1;
+                spd_max = spd_max.max(v);
+            }
+            if let Some(v) = pt.heart_rate {
+                hr_sum += v;
+                hr_n += 1;
+                hr_max = hr_max.max(v);
+            }
+            if let Some(v) = pt.power {
+                pwr_sum += v;
+                pwr_n += 1;
+                pwr_max = pwr_max.max(v);
+            }
+            if let Some(v) = pt.cadence {
+                cad_sum += v;
+                cad_n += 1;
+            }
+            if let Some(v) = pt.temperature {
+                temp_sum += v;
+                temp_n += 1;
+            }
+            if let (Some(lat), Some(lon)) = (pt.lat, pt.lon) {
+                if !(lat == 0.0 && lon == 0.0) {
+                    min_lat = min_lat.min(lat);
+                    max_lat = max_lat.max(lat);
+                    min_lon = min_lon.min(lon);
+                    max_lon = max_lon.max(lon);
+                    has_geo = true;
+                }
+            }
+        }
+
+        let avg_grade_pct = match (first.altitude_m, tail.altitude_m) {
+            (Some(a0), Some(a1)) if distance_m >= 5.0 => Some(((a1 - a0) / distance_m) * 100.0),
+            _ => None,
+        };
+
+        let avg_speed_kmh = if spd_n > 0 {
+            Some(spd_sum / spd_n as f64)
+        } else if duration_secs > 0.5 && distance_m > 0.0 {
+            Some((distance_m / duration_secs) * 3.6)
+        } else {
+            None
+        };
+
+        Some(SectionStats {
+            start_idx: lo,
+            end_idx: hi,
+            point_count: slice.len(),
+            start_elapsed_secs: first.elapsed_secs,
+            end_elapsed_secs: tail.elapsed_secs,
+            duration_secs,
+            distance_m,
+            elevation_gain_m: elev_gain,
+            elevation_loss_m: elev_loss,
+            avg_grade_pct,
+            avg_speed_kmh,
+            max_speed_kmh: if spd_n > 0 { Some(spd_max) } else { None },
+            avg_hr: if hr_n > 0 { Some(hr_sum / hr_n as f64) } else { None },
+            max_hr: if hr_n > 0 { Some(hr_max) } else { None },
+            avg_power: if pwr_n > 0 { Some(pwr_sum / pwr_n as f64) } else { None },
+            max_power: if pwr_n > 0 { Some(pwr_max) } else { None },
+            avg_cadence: if cad_n > 0 { Some(cad_sum / cad_n as f64) } else { None },
+            avg_temp: if temp_n > 0 { Some(temp_sum / temp_n as f64) } else { None },
+            bounds: if has_geo {
+                Some(GeoBounds {
+                    min_lat,
+                    max_lat,
+                    min_lon,
+                    max_lon,
+                })
+            } else {
+                None
+            },
+        })
+    }
+
     /// Find the closest trackpoint index for a given elapsed time (in seconds).
     pub fn nearest_track_idx_by_elapsed(&self, elapsed_secs: f64) -> Option<usize> {
         if self.track.is_empty() {
